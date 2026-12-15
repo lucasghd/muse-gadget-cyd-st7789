@@ -11,6 +11,16 @@ RAM.
 Testado em hardware real (dez/2026): conecta, mostra o avatar e o nome,
 recebe imagens e toca avisos sonoros no alto-falante da placa.
 
+## Como fica
+
+Conectado, com o avatar dançando e o pontinho verde:
+
+![CYD conectada, avatar do Muse na tela](fotos/cyd-funcionando.jpg)
+
+Recebendo uma imagem (uma notícia enviada pelo Muse):
+
+![CYD mostrando uma notícia](fotos/cyd-noticia.jpg)
+
 ## O que a adaptação faz
 
 - Novo backend de display ST7789 para a CYD (mesmos pinos SPI da variante
