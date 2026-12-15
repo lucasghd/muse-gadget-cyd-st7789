@@ -40,8 +40,8 @@ ela não muda de expressão quando o Muse está trabalhando.
 
 ## Download
 
-- Primeira instalação: [`muse-gadget-cyd-st7789-completo.bin`](muse-gadget-cyd-st7789-completo.bin)
-- Atualização: [`muse-gadget-cyd-st7789-v8-app.bin`](muse-gadget-cyd-st7789-v8-app.bin)
+- Primeira instalação: [`Firmware completo, primeira instalação.bin`](Firmware%20completo%2C%20primeira%20instala%C3%A7%C3%A3o.bin)
+- Atualização: [`Firmware v8, atualização.bin`](Firmware%20v8%2C%20atualiza%C3%A7%C3%A3o.bin)
 
 ## Como gravar
 
@@ -50,10 +50,10 @@ Você precisa de: a placa, um cabo USB de dados e Chrome ou Edge.
 1. Abra o [Adafruit WebSerial ESPTool](https://adafruit.github.io/Adafruit_WebSerial_ESPTool/).
 2. Clique em **Connect** e escolha a porta da placa (CH340).
 3. **Primeira instalação:** clique em **Erase**, depois selecione
-   `muse-gadget-cyd-st7789-completo.bin` no offset **0** e clique em
+   `Firmware completo, primeira instalação.bin` no offset **0** e clique em
    **Program**.
    **Atualização** (já tem o firmware e quer manter token/Wi-Fi): **não**
-   apague; selecione `muse-gadget-cyd-st7789-v8-app.bin` no offset
+   apague; selecione `Firmware v8, atualização.bin` no offset
    **20000** e clique em **Program**.
 4. Aperte **RST** na placa. O avatar do Muse aparece com barrinhas azuis.
 
