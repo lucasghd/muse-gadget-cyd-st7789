@@ -19,7 +19,7 @@ Conectado, com o avatar dançando e o pontinho verde:
 
 Recebendo uma imagem (uma notícia enviada pelo Muse):
 
-![CYD mostrando uma notícia](fotos/cyd-noticia.jpg)
+![CYD mostrando uma notícia](fotos/20261215_014432.jpg)
 
 ## O que a adaptação faz
 
