@@ -38,6 +38,11 @@ Limitações: é um gadget de **status** — animação, nome, imagens e bips.
 Sem microfone, sem voz, touch não usado, sem OTA. A animação é um loop;
 ela não muda de expressão quando o Muse está trabalhando.
 
+## Download
+
+- Primeira instalação: [`muse-gadget-cyd-st7789-completo.bin`](muse-gadget-cyd-st7789-completo.bin)
+- Atualização: [`muse-gadget-cyd-st7789-v8-app.bin`](muse-gadget-cyd-st7789-v8-app.bin)
+
 ## Como gravar
 
 Você precisa de: a placa, um cabo USB de dados e Chrome ou Edge.
