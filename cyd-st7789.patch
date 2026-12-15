@@ -1,0 +1,435 @@
+diff --git a/esp32/main/Kconfig.projbuild b/esp32/main/Kconfig.projbuild
+index 7f018a03..a06d0b11 100644
+--- a/esp32/main/Kconfig.projbuild
++++ b/esp32/main/Kconfig.projbuild
+@@ -692,6 +692,10 @@ menu "ESP32 Device SDK"
+             bool "ESP32-2432S028 Cheap Yellow Display ILI9341 (status bars)"
+             depends on IDF_TARGET_ESP32
+ 
++        config HOMEHUB_LED_BACKEND_CYD_ST7789
++            bool "ESP32-2432S028 Cheap Yellow Display ST7789, two-USB variant (status bars)"
++            depends on IDF_TARGET_ESP32
++
+         config HOMEHUB_LED_BACKEND_SENSECAP_ST7701
+             bool "SenseCAP Indicator 4 inch ST7701S RGB display (status bars)"
+             depends on IDF_TARGET_ESP32S3 && SPIRAM
+@@ -797,6 +801,7 @@ menu "ESP32 Device SDK"
+         default y if HOMEHUB_LED_BACKEND_IDEASPARK_ST7789
+         default y if HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789
+         default y if HOMEHUB_LED_BACKEND_CYD_ILI9341
++        default y if HOMEHUB_LED_BACKEND_CYD_ST7789
+         default y if HOMEHUB_LED_BACKEND_SENSECAP_ST7701
+         default y if HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7796
+         default y if HOMEHUB_LED_BACKEND_RETERMINAL_UC8179
+diff --git a/esp32/main/image_fetch.c b/esp32/main/image_fetch.c
+index 03787945..35967d2e 100644
+--- a/esp32/main/image_fetch.c
++++ b/esp32/main/image_fetch.c
+@@ -65,8 +65,13 @@
+ static const char *TAG = "link.image";
+ 
+ // Task stacks: for a file from the VM, and for a URL, whose TLS handshake
+-// runs on it.
++// runs on it. The CYD ST7789 has no PSRAM and a small-buffer session; its
++// fetch task and download admission margins shrink to fit next to it.
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++#define FETCH_STACK_BYTES   5120
++#else
+ #define FETCH_STACK_BYTES   6144
++#endif
+ #define FETCH_TLS_STACK     8192
+ // Free byte-addressable RAM a URL's download needs before it may start, beyond
+ // its stack: the decoder pool, HTTP client and socket buffers, and mbedTLS's
+@@ -85,7 +90,11 @@ static const char *TAG = "link.image";
+ #endif
+ // Left for Wi-Fi, lwIP and the Noise session: never start a download that
+ // would go below it, and abort one if free RAM drops under the floor.
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++#define FETCH_RESERVE_BYTES (2 * 1024)
++#else
+ #define FETCH_RESERVE_BYTES (4 * 1024)
++#endif
+ #define FETCH_FLOOR_BYTES   (3 * 1024)
+ // Per socket operation, and for the whole download: a server that trickles
+ // bytes never trips the first, and would otherwise hold the task, its
+@@ -956,7 +965,14 @@ static bool vm_allocate_body(fetch_t *f, size_t stack, int width) {
+ #endif
+     if (draw_bytes < jpeg_bytes) draw_bytes = jpeg_bytes;
+     size_t request_bytes = strlen(f->url) + VM_REQUEST_BYTES;
+-    size_t keep = NOISE_TX_DMA_RESERVE_BYTES + stack + draw_bytes
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++    // The small-buffer session's outbound frames cap at 4 KiB, so half the
++    // usual DMA burst margin still covers two batches.
++    const size_t tx_reserve = NOISE_TX_DMA_RESERVE_BYTES / 2;
++#else
++    const size_t tx_reserve = NOISE_TX_DMA_RESERVE_BYTES;
++#endif
++    size_t keep = tx_reserve + stack + draw_bytes
+                   + request_bytes + FETCH_RESERVE_BYTES;
+     size_t available = internal_free();
+     size_t dma_free = heap_caps_get_free_size(MALLOC_CAP_DMA);
+diff --git a/esp32/main/led_status.c b/esp32/main/led_status.c
+index 399b1c42..85522f49 100644
+--- a/esp32/main/led_status.c
++++ b/esp32/main/led_status.c
+@@ -45,11 +45,15 @@
+ #include "pixel_font.h"
+ #elif CONFIG_HOMEHUB_DISPLAY
+ #include "driver/gpio.h"
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++#include "driver/ledc.h"
++#endif
+ #include "esp_heap_caps.h"
+ #include "esp_lcd_panel_ops.h"
+ #include "happy_anim.h"
+ #include "pixel_font.h"
+-#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789
++#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 \
++    || CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
+ #include "driver/spi_master.h"
+ #include "esp_lcd_panel_io.h"
+ #include "esp_lcd_panel_st7789.h"
+@@ -176,11 +180,18 @@ _Static_assert((OLED_LINES - 1) * OLED_LINE_H + PIXEL_FONT_HEIGHT <= OLED_HEIGHT
+ #define LCD_DOT_MARGIN   4
+ // Draw buffers are sent by SPI DMA.
+ #define LCD_BUF_CAPS     MALLOC_CAP_DMA
+-#elif CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
+-// ESP32-2432S028 "Cheap Yellow Display": 240x320 ILI9341 panel on SPI2.
++#elif CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++// ESP32-2432S028 "Cheap Yellow Display": 240x320 panel on SPI2 (HSPI pins
++// SCLK 14, MOSI 13, CS 15, DC 2). The original single-USB board carries an
++// ILI9341; the two-USB (micro-USB + USB-C) variant carries an ST7789 with
++// BGR colour order and display inversion off (the CYD2USB community setup).
+ // The XPT2046 resistive touch controller is not used by the status backend.
+ // RST is tied to EN; the backlight is GPIO21 on most revisions.
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++#define LCD_NAME         "CYD ST7789"
++#else
+ #define LCD_NAME         "CYD ILI9341"
++#endif
+ #define LCD_HOST         SPI2_HOST
+ #define LCD_PIN_SCLK     14
+ #define LCD_PIN_MOSI     13
+@@ -191,6 +202,7 @@ _Static_assert((OLED_LINES - 1) * OLED_LINE_H + PIXEL_FONT_HEIGHT <= OLED_HEIGHT
+ #define LCD_PCLK_HZ      (40 * 1000 * 1000)
+ #define LCD_H_RES        240
+ #define LCD_V_RES        320
++#define LCD_X_GAP        0
+ #define LCD_BAR_ROWS     10
+ #define LCD_ANIM_SCALE   4
+ #define LCD_DOT_MARGIN   6
+@@ -291,8 +303,13 @@ _Static_assert((OLED_LINES - 1) * OLED_LINE_H + PIXEL_FONT_HEIGHT <= OLED_HEIGHT
+ #define LCD_FULL_LEVEL   80
+ #define LCD_ANIM_X       ((LCD_H_RES - HAPPY_ANIM_WIDTH * LCD_ANIM_SCALE) / 2)
+ #define LCD_ANIM_Y       ((LCD_V_RES - HAPPY_ANIM_HEIGHT * LCD_ANIM_SCALE) / 2)
+-// Cell rows expanded and sent per panel write.
++// Cell rows expanded and sent per panel write. The CYD has no PSRAM and
++// image downloads need the DMA headroom more than animation throughput.
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++#define LCD_ANIM_STRIPE_CELLS 4
++#else
+ #define LCD_ANIM_STRIPE_CELLS 8
++#endif
+ #define LCD_ANIM_BUF_PIXELS \
+     (HAPPY_ANIM_WIDTH * LCD_ANIM_SCALE * LCD_ANIM_STRIPE_CELLS * LCD_ANIM_SCALE)
+ // Connected dot: a 4x4-cell circle drawn in the animation's pixel size.
+@@ -304,7 +321,7 @@ _Static_assert((OLED_LINES - 1) * OLED_LINE_H + PIXEL_FONT_HEIGHT <= OLED_HEIGHT
+ // 16 rows above the animation. On the CYD the animation fills most of the
+ // panel's height, so the title is drawn at half the size and closer to the
+ // animation, below the connected dot.
+-#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
+ #define LCD_TITLE_MAX_SCALE 2
+ #define LCD_TITLE_GAP    4
+ #else
+@@ -324,6 +341,77 @@ _Static_assert(LCD_TITLE_Y >= LCD_BAR_ROWS && LCD_TITLE_Y >= LCD_DOT_Y + LCD_DOT
+ 
+ static SemaphoreHandle_t s_mutex = NULL;
+ static led_state_t s_state = LED_STATE_BOOT;
++
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++// Chime on the board's speaker: GPIO26 (DAC2) feeds the onboard 8002-class
++// amplifier and the P4 speaker socket. The status profile has no audio
++// channel, so this is tones only: connected, an image arrived, an error.
++// The amplifier is loud; a low LEDC duty keeps the volume modest.
++#define CYD_CHIME_GPIO 26
++#define CYD_CHIME_DUTY 96   // of 1023 (10-bit)
++enum { CHIME_CONNECTED = 1, CHIME_IMAGE, CHIME_ERROR };
++static TaskHandle_t s_chime_task = NULL;
++
++static void cyd_tone(uint32_t freq_hz, uint32_t ms) {
++    ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, freq_hz);
++    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, CYD_CHIME_DUTY);
++    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
++    vTaskDelay(pdMS_TO_TICKS(ms));
++    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
++    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
++    vTaskDelay(pdMS_TO_TICKS(40));
++}
++
++static void cyd_chime_task(void *arg) {
++    (void)arg;
++    for (;;) {
++        uint32_t pattern = 0;
++        xTaskNotifyWait(0, UINT32_MAX, &pattern, portMAX_DELAY);
++        switch (pattern) {
++        case CHIME_CONNECTED:
++            cyd_tone(880, 120);
++            cyd_tone(1318, 180);
++            break;
++        case CHIME_IMAGE:
++            cyd_tone(659, 110);
++            cyd_tone(880, 110);
++            cyd_tone(1108, 200);
++            break;
++        case CHIME_ERROR:
++            cyd_tone(220, 160);
++            cyd_tone(220, 160);
++            break;
++        default:
++            break;
++        }
++    }
++}
++
++static void cyd_chime(uint32_t pattern) {
++    if (s_chime_task) xTaskNotify(s_chime_task, pattern, eSetValueWithOverwrite);
++}
++
++static void cyd_chime_init(void) {
++    ledc_timer_config_t timer = {
++        .speed_mode = LEDC_LOW_SPEED_MODE,
++        .duty_resolution = LEDC_TIMER_10_BIT,
++        .timer_num = LEDC_TIMER_0,
++        .freq_hz = 880,
++        .clk_cfg = LEDC_AUTO_CLK,
++    };
++    if (ledc_timer_config(&timer) != ESP_OK) return;
++    ledc_channel_config_t channel = {
++        .gpio_num = CYD_CHIME_GPIO,
++        .speed_mode = LEDC_LOW_SPEED_MODE,
++        .channel = LEDC_CHANNEL_0,
++        .timer_sel = LEDC_TIMER_0,
++        .duty = 0,
++        .hpoint = 0,
++    };
++    if (ledc_channel_config(&channel) != ESP_OK) return;
++    xTaskCreate(cyd_chime_task, "chime", 1536, NULL, 3, &s_chime_task);
++}
++#endif
+ static TaskHandle_t s_task = NULL;
+ // Title requested by led_status_set_title(); the LED task draws it.
+ static char s_title[48];
+@@ -778,6 +866,7 @@ static bool s_image_mode = false;
+ static const uint8_t s_dot_rows[LCD_DOT_CELLS] = {0x6, 0xf, 0xf, 0x6};
+ 
+ #if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 \
++    || CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789 \
+     || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7796
+ static SemaphoreHandle_t s_draw_done = NULL;
+ 
+@@ -991,7 +1080,8 @@ static void anim_task(void *arg) {
+     }
+ }
+ 
+-#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
++#if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 \
++    || CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
+ static esp_err_t lcd_panel_init(void) {
+     s_draw_done = xSemaphoreCreateBinary();
+     if (!s_draw_done) return ESP_ERR_NO_MEM;
+@@ -1015,6 +1105,8 @@ static esp_err_t lcd_panel_init(void) {
+     };
+     esp_lcd_panel_dev_config_t panel_cfg = {
+         .reset_gpio_num = LCD_PIN_RST,
++        // RGB on every panel here, the two-USB CYD ST7789 included: with BGR
++        // its reds and blues swap (seen on hardware, 2026-12-15).
+         .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+         .bits_per_pixel = 16,
+     };
+@@ -1033,8 +1125,15 @@ static esp_err_t lcd_panel_init(void) {
+ #if CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
+     // This glass needs the column order mirrored (MADCTL MX=1) to match the
+     // orientation TFT_eSPI uses; without it the image is flipped left-right
+-    // (e.g. the connected dot lands top-left instead of top-right).
++    // (e.g. the connected dot lands top-left instead of top-right). The
++    // two-USB ST7789 variant does not: mirrored, its text reads backwards
++    // (seen on hardware, 2026-12-15).
+     if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, true, false);
++#elif CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++    // The two-USB ST7789 variant runs with display inversion off (unlike
++    // the ideaspark/Waveshare ST7789 panels above, which invert).
++    if (err == ESP_OK) err = esp_lcd_panel_invert_color(s_panel, false);
++    if (err == ESP_OK) err = esp_lcd_panel_set_gap(s_panel, LCD_X_GAP, 0);
+ #else
+     if (err == ESP_OK) err = esp_lcd_panel_invert_color(s_panel, true);
+     if (err == ESP_OK) err = esp_lcd_panel_set_gap(s_panel, LCD_X_GAP, 0);
+@@ -1710,6 +1809,9 @@ bool led_status_init(void) {
+     const uint32_t stack = 3072;
+ #endif
+     xTaskCreate(led_task, "led", stack, NULL, 2, &s_task);
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++    cyd_chime_init();
++#endif
+     return true;
+ }
+ 
+@@ -1723,8 +1825,13 @@ void led_status_set_state(led_state_t state) {
+ #endif
+     if (!s_mutex) return;
+     xSemaphoreTake(s_mutex, portMAX_DELAY);
++    led_state_t prev = s_state;
+     s_state = state;
+     xSemaphoreGive(s_mutex);
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++    if (state != prev && state == LED_STATE_WS_CONNECTED) cyd_chime(CHIME_CONNECTED);
++    if (state != prev && state == LED_STATE_ERROR) cyd_chime(CHIME_ERROR);
++#endif
+ }
+ 
+ void led_status_set_bench(bool on) {
+@@ -1817,8 +1924,12 @@ static bool lcd_draw_image_rect(int x, int y, int w, int h, const void *pixels)
+     if (!s_image_mode) {
+         s_image_mode = true;
+         lcd_clear_rows(0, LCD_V_RES);
++#if CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
++        cyd_chime(CHIME_IMAGE);
++#endif
+     }
+ #if CONFIG_HOMEHUB_LED_BACKEND_IDEASPARK_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_C6_ST7789 || CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 \
++    || CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789 \
+     || CONFIG_HOMEHUB_LED_BACKEND_WAVESHARE_S3_ST7796
+     // Already in the panel's format; copied only to reach DMA memory.
+     memcpy(s_anim_buf, pixels, (size_t)w * h * sizeof(uint16_t));
+diff --git a/esp32/main/noise_control.cpp b/esp32/main/noise_control.cpp
+index cffb6092..bd23b17c 100644
+--- a/esp32/main/noise_control.cpp
++++ b/esp32/main/noise_control.cpp
+@@ -151,7 +151,8 @@ static char s_noise_host[256] = NOISE_DEFAULT_HOST;
+ // below are smaller. The CYD's status screen leaves too little internal RAM for
+ // the usual Link buffers, so it takes the smaller ones too.
+ #if (CONFIG_MUSE_ENABLED && !CONFIG_SPIRAM && !CONFIG_HOMEHUB_TUNNEL) || \
+-    CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341
++    CONFIG_HOMEHUB_LED_BACKEND_CYD_ILI9341 || \
++    CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789
+ #define SMALL_CONTROL_SESSION 1
+ #else
+ #define SMALL_CONTROL_SESSION 0
+@@ -190,7 +191,8 @@ static char s_noise_host[256] = NOISE_DEFAULT_HOST;
+ // Keep this reduction local to the profiles that need it.
+ #if SMALL_CONTROL_SESSION && (CONFIG_MUSE_BOARD_M5STACK_CARDPUTER_ADV || \
+                               CONFIG_MUSE_BOARD_AI_PASSPORT || \
+-                              CONFIG_MUSE_BOARD_M5STACK_ATOMS3)
++                              CONFIG_MUSE_BOARD_M5STACK_ATOMS3 || \
++                              CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789)
+ #define CARDPUTER_CONTROL_SESSION 1
+ #else
+ #define CARDPUTER_CONTROL_SESSION 0
+@@ -238,7 +240,8 @@ static char s_noise_host[256] = NOISE_DEFAULT_HOST;
+ // dispatched before the next read, and mbedtls's AES-GCM decrypts in place, as
+ // it does TLS records. A frame that can't be decoded ends the session, so
+ // nothing retries the payload it overwrote.
+-#if SMALL_CONTROL_SESSION && CONFIG_MUSE_BOARD_M5STACK_CARDPUTER_ADV
++#if SMALL_CONTROL_SESSION && (CONFIG_MUSE_BOARD_M5STACK_CARDPUTER_ADV || \
++                              CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789)
+ #define INBOUND_IN_PLACE 1
+ #else
+ #define INBOUND_IN_PLACE 0
+diff --git a/esp32/tools/board.sh b/esp32/tools/board.sh
+index fe58ffa9..4ab3c072 100755
+--- a/esp32/tools/board.sh
++++ b/esp32/tools/board.sh
+@@ -103,7 +103,7 @@ case "$BOARD" in
+     # The C61's own USB-Serial-JTAG.
+     PORTS="/dev/cu.usbmodem* /dev/ttyACM*"
+     ;;
+-  esp32-2432s028|olighker-esp32-aio-01-epd420-4c-muse)
++  esp32-2432s028|esp32-2432s028-st7789|olighker-esp32-aio-01-epd420-4c-muse)
+     TARGET=esp32
+     DEFAULTS="$DEFAULTS;devices/sdkconfig.$BOARD"
+     # CH340 bridge.
+diff --git a/esp32/devices/sdkconfig.esp32-2432s028-st7789 b/esp32/devices/sdkconfig.esp32-2432s028-st7789
+new file mode 100644
+index 00000000..fec9c32e
+--- /dev/null
++++ b/esp32/devices/sdkconfig.esp32-2432s028-st7789
+@@ -0,0 +1,79 @@
++# Copyright (c) Meta Platforms, Inc. and affiliates.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# ESP32-2432S028 "Cheap Yellow Display": classic ESP32 with a 240x320 ST7789 (two-USB variant)
++# display (status backend), 4 MB flash, no PSRAM and a CH340 USB-UART bridge.
++# Load last, after sdkconfig.defaults (see README.md in this directory).
++#
++# Status-backend port (ideaspark pattern): the display shows pairing status,
++# status bars, animation and agent name. The XPT2046 resistive touch controller
++# is not used by the status backend. 4 MB flash leaves no room for OTA: single
++# factory app slot (see partitions_cyd_4mb.csv).
++CONFIG_IDF_TARGET="esp32"
++CONFIG_MUSE_DEVICE_MODEL_ID="muse-gadget-esp32-2432s028-st7789"
++CONFIG_MUSE_DEVICE_MODEL_NAME="ESP32-2432S028 Cheap Yellow Display ST7789"
++CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
++
++# CYD ST7789 status display (two-USB variant, BGR, inversion off); no status LED: the display shows the status
++# colour in edge bars.
++CONFIG_HOMEHUB_LED_BACKEND_CYD_ST7789=y
++# Advertise as <prefix>-Disp-XXXXXX to tell this board apart from real devices:
++# MuseGadget-Disp with the default prefix.
++CONFIG_HOMEHUB_BLE_NAME_SUFFIX="-Disp"
++# BOOT button, active low.
++CONFIG_HOMEHUB_BUTTON_GPIO=0
++
++# 4 MB flash with a custom single-app partition table (no OTA).
++CONFIG_PARTITION_TABLE_CUSTOM=y
++CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_cyd_4mb.csv"
++# DIO is the safe mode for the unknown flash part on this board.
++CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
++CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
++CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
++CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
++
++# Signed apps without Secure Boot use the Secure Boot V2 (RSA) scheme, which
++# the ESP32 supports from chip revision 3.0 (ESP32-D0WD-V3).
++CONFIG_ESP32_REV_MIN_3=y
++
++# No PSRAM. mbedtls and every PSRAM-preferred buffer fall back to internal RAM.
++CONFIG_SPIRAM=n
++CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC=y
++CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=n
++# 16 KB TLS records in both directions would cost 32 KB of internal RAM per
++# connection. Servers may still send 16 KB records, so only shrink outbound.
++CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
++
++# Release the classic Bluetooth controller memory; pairing is BLE only.
++CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
++CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=n
++CONFIG_BTDM_CTRL_MODE_BTDM=n
++
++# Fewer static Wi-Fi RX buffers (1.6 KB each, always resident). The RX block-ack
++# window may be at most twice the static buffer count.
++CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
++CONFIG_ESP_WIFI_RX_BA_WIN=16
++CONFIG_ESP_WIFI_TX_BA_WIN=16
++CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
++
++# The ESP32 has far less IRAM than the C5; keep lwIP and Wi-Fi hot paths in
++# flash so the image links.
++CONFIG_LWIP_IRAM_OPTIMIZATION=n
++CONFIG_LWIP_EXTRA_IRAM_OPTIMIZATION=n
++CONFIG_ESP_WIFI_IRAM_OPT=n
++CONFIG_ESP_WIFI_RX_IRAM_OPT=n
++
++# No PSRAM: the home-network tunnel and network discovery do not fit next to
++# the control session. Only the control API to the VM is available.
++CONFIG_HOMEHUB_TUNNEL=n
