@@ -45,17 +45,26 @@ ela não muda de expressão quando o Muse está trabalhando.
 
 ## Como gravar
 
-Você precisa de: a placa, um cabo USB de dados e Chrome ou Edge.
+Você precisa de: a placa, um cabo USB **de dados** (cabo só de carga não
+funciona) e Chrome ou Edge no computador.
+
+> Confira a sua placa antes: este firmware é só para a CYD de **duas USB**
+> com display **ST7789**. Se a sua tem uma USB só (ILI9341), use o suporte
+> oficial do SDK, não este arquivo.
 
 1. Abra o [Adafruit WebSerial ESPTool](https://adafruit.github.io/Adafruit_WebSerial_ESPTool/).
-2. Clique em **Connect** e escolha a porta da placa (CH340).
-3. **Primeira instalação:** clique em **Erase**, depois selecione
-   `Firmware completo, primeira instalação.bin` no offset **0** e clique em
-   **Program**.
+2. Clique em **Connect** e escolha a porta da placa (aparece como CH340).
+3. **Primeira instalação:** clique em **Erase** e espere terminar. Depois
+   selecione `Firmware completo, primeira instalação.bin`, confira o
+   campo de offset em **0** e clique em **Program**. Espere chegar a 100%
+   antes de mexer no cabo (leva cerca de um minuto e meio).
    **Atualização** (já tem o firmware e quer manter token/Wi-Fi): **não**
-   apague; selecione `Firmware v8, atualização.bin` no offset
-   **20000** e clique em **Program**.
+   clique em Erase. Selecione `Firmware v8, atualização.bin`, digite
+   **20000** no campo de offset (a ferramenta mostra `0x20000`) e clique
+   em **Program**. Apagar nessa etapa apaga o token e o Wi-Fi salvos.
 4. Aperte **RST** na placa. O avatar do Muse aparece com barrinhas azuis.
+5. **Feche a aba do ESPTool** antes de configurar: ela segura a porta USB
+   e o site de instalação não consegue falar com a placa com ela aberta.
 
 ## Configurar
 
@@ -65,10 +74,13 @@ Você precisa de: a placa, um cabo USB de dados e Chrome ou Edge.
    **"Send your token to a gadget"** e escolha a porta da placa.
    Ela reinicia configurada. (A lista de placas da página não tem a CYD;
    ignore.)
-3. No app do Muse: **Configurações → Dispositivos → Modo desenvolvedor**
+3. Com o Bluetooth do celular ligado e a placa perto, no app do Muse:
+   **Configurações → Dispositivos → Modo desenvolvedor**
    → ative *Allow community devices* → **Adicionar dispositivo** →
    `MuseGadget-Disp-XXXXXX`, confirme o código, aperte **BOOT** quando
-   pedir e informe um Wi-Fi **2,4 GHz**.
+   pedir e informe um Wi-Fi **2,4 GHz** (rede 5 GHz não funciona; nome e
+   senha sem acento evitam problema). Para trocar de Wi-Fi depois, repita
+   só este passo; não precisa gravar de novo nem reenviar o token.
 4. Conectado: pontinho verde no canto da tela e dois tons no alto-falante.
 
 Problemas comuns:
